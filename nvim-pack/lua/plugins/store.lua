@@ -90,18 +90,12 @@ return {
 			end,
 		})
 
-		-- Get the real absolute path dynamically
-		local info = debug.getinfo(1, "S")
-		local current_file = info.source:sub(2) -- Remove @ prefix
-		local absolute_file = vim.fn.fnamemodify(current_file, ":p") -- Get absolute path
-		local resolved_file = vim.fn.resolve(absolute_file) -- Resolve symlinks
-		local plugins_dir = vim.fn.fnamemodify(resolved_file, ":h") -- Get directory
-
+		-- Keep Store's default, stdpath("config")/lua/plugins, where zpack looks.
+		-- Resolving this spec's symlink would send writes into the Nix store.
 		-- zpack drives vim.pack underneath, so vim.pack.get() is the accurate
 		-- source for "is it installed", but the spec files it imports are
 		-- lazy.nvim-shaped. Point the vim.pack slot at the lazy catalogue.
 		local err = store.setup({
-			plugins_folder = plugins_dir,
 			plugin_manager = "vim.pack",
 			install_catalogue_urls = {
 				["vim.pack"] = "https://github.com/alex-popov-tech/store.nvim.crawler/releases/latest/download/lazy_db_minified.json",
