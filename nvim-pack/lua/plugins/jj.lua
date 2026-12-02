@@ -1,6 +1,49 @@
 -- Plugin: NicolasGB/jj.nvim
 -- Installed via store.nvim
 
+local function enable_follow_up_review()
+	local log = require("jj.cmd.log")
+	local open_snapshot = log.handle_log_diff
+	local runner = require("jj.core.runner")
+
+	log.handle_log_diff = function()
+		-- Let jj.nvim resolve single, visual, and reversed-log selections as usual.
+		local previous_tab = vim.api.nvim_get_current_tabpage()
+		open_snapshot()
+		if vim.api.nvim_get_current_tabpage() == previous_tab then
+			return
+		end
+
+		local view = require("diffview.lib").get_current_view()
+		if not (view and view.adapter and view.adapter.config_key == "jj" and view.left and view.right) then
+			return
+		end
+		local base, tip = view.left.commit, view.right.commit
+		if not (base and tip and view.set_revs) then
+			return
+		end
+
+		local root = view.adapter.ctx.toplevel
+		for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+			local name = vim.api.nvim_buf_get_name(buf)
+			if vim.bo[buf].modified and vim.bo[buf].buftype == "" and name ~= "" and vim.fs.relpath(root, name) then
+				vim.notify(
+					"Save or discard unsaved repo buffers before starting an editable JJ review.",
+					vim.log.levels.WARN
+				)
+				return
+			end
+		end
+
+		local _, ok = runner.execute({ "jj", "-R", root, "new", "--", tip }, "Could not create JJ follow-up change")
+		if ok then
+			vim.cmd.checktime()
+			-- A single revision compares the fixed base to the working copy.
+			view:set_revs(base)
+		end
+	end
+end
+
 return {
 	"nicolasgb/jj.nvim",
 	event = "VeryLazy",
@@ -38,7 +81,7 @@ return {
 					log = {
 						edit_immutable = "<S-CR>", -- Edit revision (ignore immutability)
 						describe = "d", -- Describe revision under cursor
-						diff = "<S-d>", -- Diff revision under cursor
+						diff = "<S-d>", -- Review the selected range in an editable follow-up change
 						edit = "e", -- Edit revision under cursor
 						new = "n", -- Create new change branching off
 						new_after = "<C-n>", -- Create new change after revision
@@ -90,6 +133,8 @@ return {
 				},
 			},
 		})
+
+		enable_follow_up_review()
 
 		-- Core commands
 		local cmd = require("jj.cmd")
