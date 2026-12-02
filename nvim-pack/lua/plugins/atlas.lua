@@ -204,17 +204,16 @@ local function route_gh_to_remote_host()
 		return nil
 	end
 
-	-- atlas resolves the remote through this one function for every repo it
-	-- touches, which is where the slug -> host mapping becomes known.
+	-- PR creation lists remotes directly rather than calling local_repository.
+	-- Learn the host when either path parses a GitHub remote.
 	local git = require("atlas.core.git")
-	local local_repository = git.local_repository
-	git.local_repository = function(cwd, on_done)
-		return local_repository(cwd, function(info, err)
-			if info and info.repo_full_name and info.host then
-				host_by_slug[info.repo_full_name] = info.host
-			end
-			on_done(info, err)
-		end)
+	local parse_remote_url = git.parse_remote_url
+	git.parse_remote_url = function(remote)
+		local target, err = parse_remote_url(remote)
+		if target and target.provider == "github" then
+			host_by_slug[target.repo_full_name] = target.host
+		end
+		return target, err
 	end
 
 	-- Node-ID mutations omit the slug from argv but retain it in request metadata.
