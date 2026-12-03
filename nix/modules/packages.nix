@@ -9,6 +9,20 @@ let
   system = pkgs.stdenv.hostPlatform.system;
   packageFrom = input: fallback: lib.attrByPath [ system "default" ] fallback input.packages;
 
+  # Keep the X11 clipboard helper available when a development shell replaces PATH.
+  terminalNeovim =
+    if pkgs.stdenv.hostPlatform.isLinux then
+      pkgs.neovim.override {
+        wrapperArgs = [
+          "--suffix"
+          "PATH"
+          ":"
+          (lib.makeBinPath [ pkgs.xclip ])
+        ];
+      }
+    else
+      pkgs.neovim;
+
   commonPackages = with pkgs; [
     ast-grep
     atuin
@@ -35,7 +49,7 @@ let
     lla
     lldb
     mermaid-cli
-    neovim
+    terminalNeovim
     nodejs_24
     pik
     pipx
