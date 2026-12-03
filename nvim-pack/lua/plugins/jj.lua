@@ -1,15 +1,61 @@
 -- Plugin: NicolasGB/jj.nvim
 -- Installed via store.nvim
 
+local function selected_review_range()
+	local buf = vim.api.nvim_get_current_buf()
+	local lines, first = require("jj.utils").get_visual_selection(buf)
+	if not lines then
+		return
+	end
+
+	local parser = require("jj.core.parser")
+	local revisions = parser.get_all_revsets(lines) or {}
+	if not parser.get_revset(lines[1]) then
+		-- A selection can start in a revision's description, below its graph row.
+		for row = first - 1, 1, -1 do
+			local rev = parser.get_revset(vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1])
+			if rev then
+				table.insert(revisions, 1, rev)
+				break
+			end
+		end
+	end
+
+	if #revisions >= 2 then
+		if vim.b[buf].jj_log_reversed then
+			return { oldest = revisions[1], newest = revisions[#revisions] }
+		end
+		return { oldest = revisions[#revisions], newest = revisions[1] }
+	end
+end
+
+local function open_range_snapshot(range)
+	local get_commit_id = require("jj.utils").get_commit_id
+	-- Diffview compares snapshots. Use the oldest revision's parent so its own changes are visible.
+	local base = get_commit_id(string.format("parents(%s) | (%s & root())", range.oldest, range.oldest))
+	if not base then
+		return
+	end
+	local tip = get_commit_id(range.newest)
+	if tip then
+		vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "n", false)
+		vim.cmd.DiffviewOpen(base .. ".." .. tip)
+	end
+end
+
 local function enable_follow_up_review()
 	local log = require("jj.cmd.log")
-	local open_snapshot = log.handle_log_diff
+	local open_single_snapshot = log.handle_log_diff
 	local runner = require("jj.core.runner")
 
 	log.handle_log_diff = function()
-		-- Let jj.nvim resolve single, visual, and reversed-log selections as usual.
 		local previous_tab = vim.api.nvim_get_current_tabpage()
-		open_snapshot()
+		local range = selected_review_range()
+		if range then
+			open_range_snapshot(range)
+		else
+			open_single_snapshot()
+		end
 		if vim.api.nvim_get_current_tabpage() == previous_tab then
 			return
 		end

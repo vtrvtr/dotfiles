@@ -26,16 +26,18 @@ local function test()
 	local path = root .. "/review.txt"
 	vim.fn.writefile({ "base" }, path)
 	jj("commit", "-m", "base")
+	vim.fn.writefile({ "oldest selected change" }, root .. "/lower.txt")
+	jj("commit", "-m", "oldest selected change")
 	vim.fn.writefile({ "base", "reviewed change" }, path)
 	jj("commit", "-m", "reviewed change")
 	local previous_working_copy = rev("@", "change_id")
-	local base, tip = rev("@--"), rev("@-")
+	local base, oldest, tip = rev("@---"), rev("@--"), rev("@-")
 
 	-- Supply log rows through jj.nvim's actual selection parser and keymap.
 	local log_buf = vim.api.nvim_create_buf(false, true)
 	require("jj.ui.terminal").state.buf = log_buf
 	vim.api.nvim_set_current_buf(log_buf)
-	vim.api.nvim_buf_set_lines(log_buf, 0, -1, false, { "○ " .. tip, "○ " .. base })
+	vim.api.nvim_buf_set_lines(log_buf, 0, -1, false, { "○ " .. tip, "○ " .. oldest, "│  oldest selected change" })
 	require("jj.core.buffer").set_keymaps(log_buf, require("jj.cmd.log").log_keymaps())
 
 	local working_file = vim.fn.bufadd(path)
@@ -48,18 +50,38 @@ local function test()
 	assert(vim.wait(5000, function()
 		return snapshot.initialized
 	end), "expected the snapshot to load")
+	assert(snapshot.left.commit == oldest, "a single-revision review must use its parent as the baseline")
 	assert(rev("@", "change_id") == previous_working_copy, "unsaved work must prevent checkout")
 	assert(vim.bo[working_file].modified, "unsaved work must remain in the buffer")
 	vim.cmd.DiffviewClose()
 	vim.api.nvim_buf_delete(working_file, { force = true })
 
-	vim.cmd("normal! ggVj")
-	assert(vim.fn.mode() == "V", "expected visual line selection")
-	vim.api.nvim_feedkeys("D", "mx", false)
-	local view = assert(lib.get_current_view(), "expected Diffview to open")
-	assert(rev("@-") == tip, "the new working copy must be a child of the reviewed tip")
-	assert(rev("@", "change_id") ~= previous_working_copy, "expected a separate change")
-	assert(view.left.commit == base, "the original review baseline should stay fixed")
+	local function review_selection(selection)
+		vim.cmd("normal! " .. selection)
+		assert(vim.fn.mode() == "V", "expected visual line selection")
+		vim.api.nvim_feedkeys("D", "mx", false)
+		local view = assert(lib.get_current_view(), "expected Diffview to open")
+		assert(rev("@-") == tip, "the new working copy must be a child of the newest selected revision")
+		assert(rev("@", "change_id") ~= previous_working_copy, "expected a separate change")
+		assert(vim.wait(5000, function()
+			local paths = vim.tbl_map(function(entry)
+				return entry.path
+			end, view.panel:ordered_file_list())
+			return vim.tbl_contains(paths, "lower.txt") and vim.tbl_contains(paths, "review.txt")
+		end), "expected changes from both selected revisions in the review")
+		assert(view.left.commit == base, "the baseline must be the parent of the oldest selected revision")
+		return view
+	end
+
+	review_selection("GVgg")
+	vim.cmd.DiffviewClose()
+	vim.api.nvim_buf_set_lines(log_buf, 0, -1, false, { "○ " .. oldest, "│  oldest selected change", "○ " .. tip })
+	vim.b[log_buf].jj_log_reversed = true
+	local view = review_selection("ggjVj")
+	local entry = vim.iter(view.panel:ordered_file_list()):find(function(file)
+		return file.path == "review.txt"
+	end)
+	view:set_file(assert(entry), true, true)
 	assert(vim.wait(5000, function()
 		local buf = vim.fn.bufnr(path)
 		return buf ~= -1 and vim.bo[buf].modifiable and #vim.fn.win_findbuf(buf) > 0
